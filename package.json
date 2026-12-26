@@ -1,0 +1,10 @@
+{
+  "name": "irrigation-app", "version": "1.0.0", "private": true, "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.js",
+    "phone": "HOST=0.0.0.0 node server.js",
+    "backup": "node backup.js",
+    "test": "node --test"
+  }
+}

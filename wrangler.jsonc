@@ -1,0 +1,15 @@
+{
+  // The online app. Deploy with: npx wrangler deploy
+  "name": "grela",
+  "account_id": "355874d9ab10cb1224a0a7884bb5bafb", // Grela, so it is never published to another account
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "COMPANY", "class_name": "Company" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Company"] }],
+  "vars": { "ZONE": "Asia/Kolkata" },
+  "observability": { "enabled": true }
+}
