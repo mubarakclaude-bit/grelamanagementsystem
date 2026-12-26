@@ -77,16 +77,18 @@ export function createCore(db) {
   const approved = id => one("SELECT * FROM projections WHERE project_id=? AND status='approved' ORDER BY id LIMIT 1", id);
   const running = id => { const p = get('projects', id, 'project'); if (!approved(p.id)) fail('The client has to approve a projection first.', 409); return p; };
   const startWork = () => setting('work', DEFAULT_WORK);
+  const describe = v => text(v, 'description', { max: 600, need: false }) || '';
   function writeProjection(id, b) {
     const pr = get('projections', id, 'projection');
     if (pr.status !== 'draft') fail('Only a draft can be changed. Create a revision instead.', 409);
     const labour = rule(b.labour, LABOUR_METHODS, 'labour'), consultation = rule(b.consultation, CONSULT_METHODS, 'consultation');
-    const seen = new Set();
+    const seen = new Set(), said = new Map(linesOf(pr.id).map(l => [l.product_id, l.description]));
     const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 2000).map(l => {
       const p = get('products', l.product_id, 'product');
       if (seen.has(p.id)) fail(`${p.name} is listed twice.`);
       seen.add(p.id);
-      return { product_id: p.id, name: p.name, details: p.details, unit: p.unit, category: p.category,
+      const own = l.description === undefined ? said.get(p.id) : l.description;
+      return { product_id: p.id, name: p.name, details: p.details, unit: p.unit, category: p.category, description: own == null ? null : describe(own),
         qty: num(l.qty, `count of ${p.name}`, { above: true }), sell: p.selling_price, cost: p.purchase_price };
     });
     const work = b.work ? cleanWork(b.work, b.work.on) : null, stages = b.stages ? cleanStages(b.stages) : pr.stages && JSON.parse(pr.stages);
@@ -95,8 +97,8 @@ export function createCore(db) {
     if (!ROUND_STEPS.includes(head.round_to) || !Object.hasOwn(ROUND_MODES, head.round_mode)) fail('Choose a round off from the list.');
     const t = totals(head, lines, dec());
     ex('DELETE FROM projection_lines WHERE projection_id=?', pr.id);
-    for (const l of lines) ex('INSERT INTO projection_lines(projection_id,product_id,name,details,unit,category,qty,sell,cost) VALUES(?,?,?,?,?,?,?,?,?)',
-      pr.id, l.product_id, l.name, l.details, l.unit, l.category, l.qty, l.sell, l.cost);
+    for (const l of lines) ex('INSERT INTO projection_lines(projection_id,product_id,name,details,unit,category,qty,sell,cost,description) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      pr.id, l.product_id, l.name, l.details, l.unit, l.category, l.qty, l.sell, l.cost, l.description);
     ex('UPDATE projections SET labour=?,consultation=?,handling=?,discount=?,tax_rate=?,markup=?,round_to=?,round_mode=?,notes=?,valid_until=?,totals=?,work=?,stages=? WHERE id=?',
       JSON.stringify(labour), JSON.stringify(consultation), head.handling, head.discount, head.tax_rate, head.markup, head.round_to, head.round_mode, text(b.notes, 'notes', { max: 3000, need: false }),
       date(b.valid_until, 'expiry date', false), JSON.stringify(t), work && JSON.stringify(work), stages && JSON.stringify(stages), pr.id);
@@ -203,6 +205,7 @@ export function createCore(db) {
       if (p.status !== 'draft') fail('This projection was already issued.', 409);
       writeProjection(p.id, { ...p, stages: p.stages || startStages(), lines: linesOf(p.id) });
       if (parse(get('projections', p.id, 'projection')).totals.total <= 0) fail('Add items or a service charge first.');
+      ex('UPDATE projection_lines SET description=(SELECT description FROM products WHERE id=product_id) WHERE projection_id=? AND description IS NULL', p.id);
       ex("UPDATE projections SET status='sent',sent_at=?,followup=? WHERE id=?", now(), localDate(3), p.id);
     }],
     projection_revise: [SALES, b => {
@@ -211,7 +214,7 @@ export function createCore(db) {
       const [base, r] = p.number.split('-R');
       let v = Number(r || 1) + 1; while (one('SELECT 1 x FROM projections WHERE number=?', `${base}-R${v}`)) v++;
       const id = newProjection(p.project_id, `${base}-R${v}`);
-      const keep = linesOf(p.id);
+      const keep = linesOf(p.id).map(l => ({ ...l, description: l.description || null }));
       writeProjection(id, { ...p, lines: keep, valid_until: localDate(company().valid_days || 30) });
       ex('UPDATE projections SET extra=? WHERE id=?', p.extra, id); ex('UPDATE extras SET projection_id=? WHERE projection_id=? AND settled=0', id, p.id);
       ex("UPDATE projections SET status='replaced' WHERE id=?", p.id);
@@ -380,13 +383,14 @@ export function createCore(db) {
       const cost = num(b.purchase_price, 'purchase price');
       if (b.id) {
         const p = get('products', b.id, 'product');
-        ex('UPDATE products SET name=?,code=?,details=?,unit=?,category=?,selling_price=?,min_stock=?,supplier_id=?,purchase_price=?,archived=?,source=?,section=? WHERE id=?', ...v, cost, b.archived ? 1 : 0, src(b.source, p.source), section, p.id);
+        ex('UPDATE products SET name=?,code=?,details=?,unit=?,category=?,selling_price=?,min_stock=?,supplier_id=?,purchase_price=?,archived=?,source=?,section=?,description=? WHERE id=?', ...v, cost, b.archived ? 1 : 0, src(b.source, p.source), section, b.description === undefined ? p.description : describe(b.description), p.id);
         return { id: p.id };
       }
-      const id = Number(ex('INSERT INTO products(name,code,details,unit,category,selling_price,min_stock,supplier_id,purchase_price,source,section) VALUES(?,?,?,?,?,?,?,?,?,?,?)', ...v, cost, src(b.source, 'order'), section).lastInsertRowid);
+      const id = Number(ex('INSERT INTO products(name,code,details,unit,category,selling_price,min_stock,supplier_id,purchase_price,source,section,description) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', ...v, cost, src(b.source, 'order'), section, describe(b.description)).lastInsertRowid);
       const open = num(b.on_hand, 'stock count'); if (open) move(id, 'opening', open, cost, u);
       return { id };
     }],
+    product_describe: [OWNER, b => { ex('UPDATE products SET description=? WHERE id=?', describe(b.description), get('products', b.id, 'product').id); }],
     products_import: [OWNER, (b, u) => {
       let added = 0, updated = 0;
       for (const [i, r] of list(b.rows, 'The file has no products.').entries()) {

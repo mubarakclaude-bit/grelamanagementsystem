@@ -286,3 +286,15 @@ test('removing demo data keeps real products, clients and projects, and puts the
   c.clearSample(); const s = st(); assert.deepEqual(s.projects.map(p => p.name), ['Real']); assert.deepEqual(s.clients.map(x => x.name), ['Real client']); assert.deepEqual(s.products.map(p => p.code), ['P1', 'E1']); assert.equal(by('P1').on_hand, 20); assert.equal(s.invoices.length, 0); assert.equal(s.lines.length, 2); assert.equal(s.sample, false);
   assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0); assert.throws(() => c.clearSample(), /no demo data/); db.close();
 });
+test('a description follows the product in a draft, can differ per projection, and is locked when issued', () => {
+  const x = make(), a = x.p('Head', 'irrigation', 20, 30, 10, { description: 'Usual words' }), b = x.p('Pipe', 'plumbing', 5, 8, 10), { projection_id: id } = x.go('project_create', { name: 'P', client: { name: 'C' } });
+  const save = (pid, lines) => x.go('projection_save', { id: pid, labour: off, consultation: off, handling: 0, discount: 0, tax_rate: 0, lines }), said = pid => x.st().lines.filter(l => l.projection_id === pid).map(l => l.description);
+  save(id, [{ product_id: a, qty: 1, description: null }, { product_id: b, qty: 1, description: ' For this garden ' }]); assert.deepEqual(said(id), [null, 'For this garden']);
+  save(id, [{ product_id: a, qty: 2 }, { product_id: b, qty: 2 }]); assert.deepEqual(said(id), [null, 'For this garden']);
+  x.go('product_describe', { id: a, description: 'Better words' }); x.go('projection_send', { id }); assert.deepEqual(said(id), ['Better words', 'For this garden']);
+  x.go('product_describe', { id: a, description: 'Newest words' }); assert.deepEqual(said(id), ['Better words', 'For this garden']);
+  const p = x.st().products.find(y => y.id === a), { description, ...old } = p; x.go('product_save', { ...old, name: 'Head 2' }); assert.equal(x.st().products.find(y => y.id === a).description, 'Newest words');
+  assert.deepEqual(said(x.go('projection_revise', { id }).id), ['Better words', 'For this garden']);
+  assert.throws(() => x.go('product_describe', { id: a, description: 'a'.repeat(601) }), /600/); assert.throws(() => x.go('product_describe', { id: a, description: 'x' }, 'sales'));
+  x.go('products_import', { rows: [{ name: 'Pipe', category: 'plumbing', description: 'From the list' }] }); assert.equal(x.st().products.find(y => y.id === b).description, 'From the list');
+});
