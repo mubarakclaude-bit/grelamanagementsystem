@@ -14,6 +14,6 @@ Roles: admin does everything. Sales makes projections and handles clients, witho
 Files: `core.js` business rules, `public/calc.js` pricing, `schema.js` tables, `api.js` sign-in and requests, `server.js` runs it on a computer (data in `data/app.db`), `worker.js` and `wrangler.jsonc` run it on Cloudflare.
 
 ## Online, on Cloudflare
-- Publish a change: `npx wrangler deploy`. The records online are kept.
+- Publish a change: push it to the `main` branch. Cloudflare publishes it by itself, and the records online are kept. Run `npm test` first.
 - The online app has its own records. `move.js` copies the records of this computer there once, while the online app is still empty. After that, use only the online app, because the two do not sync.
 - `LOAD_KEY` is a secret used only for that copy. Delete it afterwards with `npx wrangler secret delete LOAD_KEY`.
