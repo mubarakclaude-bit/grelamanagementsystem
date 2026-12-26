@@ -275,3 +275,14 @@ test('a new installation gets a random starting PIN, not one from the code', asy
   try { await api.handle({ method: 'POST', path: '/api/setup', host: 'x.example', type: 'application/json', read: async () => T }); } finally { console.log = log; process.env.FIRST_PIN = keep; }
   const pin = /PIN: (\d{6})$/.exec(seen[0])[1]; assert.ok(api.core.login('admin', pin)); assert.equal(seen.length, 1); db.close();
 });
+test('removing demo data keeps real products, clients and projects, and puts their stock right', () => {
+  const db = openDb(':memory:'), c = createCore(db); c.setup({ company: { name: 'T', currency: 'INR' }, sample: true }, loadSample); const u = c.admin(), go = (n, b = {}) => c.run(n, b, u), st = () => c.state(u);
+  assert.deepEqual(go('products_import', { rows: [{ code: 'E1', name: 'Pump', category: 'electrical', purchase_price: 100, selling_price: 125 }, { code: 'P1', name: 'Pipe', category: 'plumbing', purchase_price: 10, selling_price: 13, on_hand: 20 }] }), { added: 2, updated: 0 });
+  go('products_import', { rows: [{ code: 'E1', selling_price: 130 }] }); const by = k => st().products.find(p => p.code === k); assert.equal(by('E1').section, 'electrical'); assert.equal(by('E1').category, 'plumbing'); assert.equal(by('E1').selling_price, 130); assert.equal(by('P1').section, '');
+  const off = { on: false, method: 'manual' }, make = (name, client) => { const r = go('project_create', { name, ...client }); go('projection_save', { id: r.projection_id, labour: off, consultation: off, handling: 0, discount: 0, tax_rate: 0, lines: [{ product_id: by('P1').id, qty: 5 }, { product_id: by('E1').id, qty: 1 }] }); return r; };
+  const real = make('Real', { client: { name: 'Real client' } }), demo = make('Demo', { client_id: st().clients.find(x => x.name === 'Sample Client A').id }); assert.equal(st().projections.find(p => p.id === real.projection_id).totals.plumbing, 195);
+  db.prepare('UPDATE projects SET sample=1 WHERE id=?').run(demo.id); go('projection_send', { id: demo.projection_id }); go('projection_decide', { id: demo.projection_id, approve: true });
+  go('issue', { id: demo.projection_id, lines: st().lines.filter(l => l.projection_id === demo.projection_id && l.product_id === by('P1').id).map(l => ({ id: l.id, qty: 5 })) }); assert.equal(by('P1').on_hand, 15);
+  c.clearSample(); const s = st(); assert.deepEqual(s.projects.map(p => p.name), ['Real']); assert.deepEqual(s.clients.map(x => x.name), ['Real client']); assert.deepEqual(s.products.map(p => p.code), ['P1', 'E1']); assert.equal(by('P1').on_hand, 20); assert.equal(s.invoices.length, 0); assert.equal(s.lines.length, 2); assert.equal(s.sample, false);
+  assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0); assert.throws(() => c.clearSample(), /no demo data/); db.close();
+});

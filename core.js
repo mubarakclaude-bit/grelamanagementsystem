@@ -10,6 +10,7 @@ const now = () => new Date().toISOString();
 let zone; export const setZone = z => { zone = z; };
 const localDate = (add = 0) => addDays(new Date().toLocaleDateString('en-CA', { timeZone: zone }), add);
 export const ADMIN = 'admin';
+const DEMO_TABLES = ['products', 'clients', 'suppliers', 'projects', 'people', 'purchase_orders'];
 // A new installation gets its own starting PIN, never one written in the code. Set FIRST_PIN to choose it.
 const firstPin = () => { const set = process.env.FIRST_PIN; if (/^\d{6}$/.test(set || '')) return set; const pin = String(randomInt(1e6)).padStart(6, '0'); console.log(`Starting admin PIN: ${pin}`); return pin; };
 const text = (v, label, { max = 300, need = true } = {}) => {
@@ -368,6 +369,8 @@ export function createCore(db) {
         const qty = num(y.qty, `count of ${p.name}`, { above: true }); if (qty > extraLeft(x) + EPS) fail(`Only ${extraLeft(x)} ${p.unit} of extra ${p.name} went to site.`); move(p.id, 'returned', qty, x.cost / x.qty, u, pr.name); ex('UPDATE extras SET returned=? WHERE id=?', round(x.returned + qty, 4), x.id); }
     }],
     product_save: [OWNER, (b, u) => {
+      // Electrical items have their own section in the app. On the projection they count under plumbing and structure.
+      const section = b.category === 'electrical' ? 'electrical' : ''; if (section) b = { ...b, category: 'plumbing' };
       if (!['irrigation', 'plumbing'].includes(b.category)) fail('Choose a category.');
       const sup = b.supplier_id ? get('suppliers', b.supplier_id, 'supplier').id : null;
       const v = [text(b.name, 'the product name'), text(b.code, 'code', { need: false }), text(b.details, 'details', { need: false }), text(b.unit || 'pcs', 'unit', { max: 20 }),
@@ -377,10 +380,10 @@ export function createCore(db) {
       const cost = num(b.purchase_price, 'purchase price');
       if (b.id) {
         const p = get('products', b.id, 'product');
-        ex('UPDATE products SET name=?,code=?,details=?,unit=?,category=?,selling_price=?,min_stock=?,supplier_id=?,purchase_price=?,archived=?,source=? WHERE id=?', ...v, cost, b.archived ? 1 : 0, src(b.source, p.source), p.id);
+        ex('UPDATE products SET name=?,code=?,details=?,unit=?,category=?,selling_price=?,min_stock=?,supplier_id=?,purchase_price=?,archived=?,source=?,section=? WHERE id=?', ...v, cost, b.archived ? 1 : 0, src(b.source, p.source), section, p.id);
         return { id: p.id };
       }
-      const id = Number(ex('INSERT INTO products(name,code,details,unit,category,selling_price,min_stock,supplier_id,purchase_price,source) VALUES(?,?,?,?,?,?,?,?,?,?)', ...v, cost, src(b.source, 'order')).lastInsertRowid);
+      const id = Number(ex('INSERT INTO products(name,code,details,unit,category,selling_price,min_stock,supplier_id,purchase_price,source,section) VALUES(?,?,?,?,?,?,?,?,?,?,?)', ...v, cost, src(b.source, 'order'), section).lastInsertRowid);
       const open = num(b.on_hand, 'stock count'); if (open) move(id, 'opening', open, cost, u);
       return { id };
     }],
@@ -389,9 +392,9 @@ export function createCore(db) {
       for (const [i, r] of list(b.rows, 'The file has no products.').entries()) {
         try {
           const cat = String(r.category || '').toLowerCase();
-          const row = { ...r, category: cat.startsWith('irr') ? 'irrigation' : cat.startsWith('plu') ? 'plumbing' : '' };
+          const row = { ...r, category: cat.startsWith('irr') ? 'irrigation' : cat.startsWith('plu') ? 'plumbing' : cat.startsWith('ele') ? 'electrical' : '' };
           const old = (r.code && one('SELECT * FROM products WHERE code=? COLLATE NOCASE', String(r.code))) || one('SELECT * FROM products WHERE name=? COLLATE NOCASE', String(r.name || ''));
-          if (old) { const given = Object.fromEntries(Object.entries(row).filter(([, v]) => v !== '' && v != null)); A.product_save[1]({ ...old, ...given, id: old.id, supplier_id: old.supplier_id }, u); updated++; }
+          if (old) { const given = Object.fromEntries(Object.entries(row).filter(([, v]) => v !== '' && v != null)); A.product_save[1]({ ...old, category: old.section || old.category, ...given, id: old.id, supplier_id: old.supplier_id }, u); updated++; }
           else { A.product_save[1]({ ...row, id: null, supplier_id: null }, u); added++; }
         } catch (e) { if (e instanceof Oops) fail(`Row ${i + 2}: ${e.message} Nothing was imported.`); throw e; }
       }
@@ -516,7 +519,7 @@ export function createCore(db) {
     // Without a login there is one built-in owner and no user account.
     owner: { id: 0, name: 'Admin', role: 'owner' }, hasCompany: () => !!company().currency,
     setup(b, sample) { return tx(() => { if (company().currency) fail('Setup is already finished.', 409); saveCompany(b.company || {});
-      if (b.sample && sample) { sample((n, x) => A[n][1](x, this.owner) || {}); setSetting('sample', true); } makeAdmin(); return this.admin(); }); },
+      if (b.sample && sample) { sample((n, x) => A[n][1](x, this.owner) || {}); this.markSample(); } makeAdmin(); return this.admin(); }); },
     ready() { if (company().currency) tx(makeAdmin); },
     admin: () => one('SELECT * FROM users WHERE username=?', ADMIN),
     login(username, password) { const u = one('SELECT * FROM users WHERE username=? AND active=1', String(username || '').trim());
@@ -525,8 +528,27 @@ export function createCore(db) {
     // Everyone can change their own password. The main admin has a PIN of 6 numbers.
     password(user, old, next) { if (!user.id) fail('Sign in first.'); if (!this.login(user.username, old)) fail(user.username === ADMIN ? 'The current PIN is not right.' : 'The current password is not right.');
       goodPass(next, user.username === ADMIN); if (String(next) === String(old)) fail('Choose a new one that is different.'); const salt = randomBytes(16).toString('hex'); tx(() => { ex('UPDATE users SET pass=?,salt=? WHERE id=?', hash(String(next), salt), salt, user.id); if (user.username === ADMIN) setSetting('first_pin', false); }); },
-    clearSample() { tx(() => { if (!setting('sample', false)) fail('There is no sample data.');
-      for (const t of ['photos', 'extras', 'buy_lines', 'buys', 'site_days', 'cash', 'bookings', 'visits', 'payments', 'invoices', 'contracts', 'po_lines', 'purchase_orders', 'projection_lines', 'projections', 'projects', 'clients', 'movements', 'products', 'suppliers']) ex(`DELETE FROM ${t}`); ex('DELETE FROM people WHERE user_id IS NULL');
-      ex("DELETE FROM settings WHERE key LIKE 'seq_%' OR key='sample'"); }); },
+    // Marks every record so far as demo data. clearSample removes those, and nothing else.
+    markSample() { for (const t of DEMO_TABLES) ex(`UPDATE ${t} SET sample=1`); setSetting('sample', true); },
+    clearSample() { tx(() => { if (!setting('sample', false)) fail('There is no demo data.');
+      const P = 'SELECT id FROM projects WHERE sample=1', PJ = `SELECT id FROM projections WHERE project_id IN(${P})`, B = `SELECT id FROM buys WHERE project_id IN(${P})`, O = 'SELECT id FROM purchase_orders WHERE sample=1';
+      // Stock that demo orders and demo projects moved is taken back, so the count of a real product is right again.
+      const refs = `SELECT number FROM projections WHERE project_id IN(${P}) UNION SELECT number FROM purchase_orders WHERE sample=1 UNION SELECT name FROM projects WHERE sample=1 AND name NOT IN(SELECT name FROM projects WHERE sample=0)`;
+      for (const m of q(`SELECT product_id id, SUM(qty) n FROM movements WHERE ref IN(${refs}) GROUP BY 1`)) ex('UPDATE products SET on_hand=? WHERE id=?', round(one('SELECT on_hand n FROM products WHERE id=?', m.id).n - m.n, 4), m.id);
+      ex(`DELETE FROM movements WHERE ref IN(${refs})`);
+      ex(`DELETE FROM payments WHERE invoice_id IN(SELECT id FROM invoices WHERE projection_id IN(${PJ}))`); ex(`DELETE FROM invoices WHERE projection_id IN(${PJ})`);
+      ex(`DELETE FROM photos WHERE project_id IN(${P})`); ex(`DELETE FROM extras WHERE project_id IN(${P})`); ex(`DELETE FROM buy_lines WHERE buy_id IN(${B})`);
+      for (const t of ['buys', 'site_days', 'bookings', 'visits', 'contracts']) ex(`DELETE FROM ${t} WHERE project_id IN(${P})`);
+      ex(`DELETE FROM projection_lines WHERE projection_id IN(${PJ})`); ex(`DELETE FROM projections WHERE project_id IN(${P})`); ex(`DELETE FROM projects WHERE sample=1`);
+      ex(`DELETE FROM po_lines WHERE po_id IN(${O})`); ex('DELETE FROM purchase_orders WHERE sample=1');
+      // Demo names that a real record uses by now stay, as ordinary records.
+      const free = (t, uses) => { const used = uses.map(([u, c]) => `id IN(SELECT ${c} FROM ${u} WHERE ${c} IS NOT NULL)`).join(' OR '); return `${t} WHERE sample=1 AND NOT(${used})`; };
+      const F = free('products', [['projection_lines', 'product_id'], ['po_lines', 'product_id'], ['buy_lines', 'product_id'], ['extras', 'product_id']]);
+      ex(`DELETE FROM movements WHERE product_id IN(SELECT id FROM ${F})`); ex(`DELETE FROM ${F}`); ex('UPDATE products SET archived=1 WHERE sample=1');
+      ex(`DELETE FROM ${free('clients', [['projects', 'client_id']])}`); ex(`DELETE FROM ${free('suppliers', [['products', 'supplier_id'], ['purchase_orders', 'supplier_id']])}`);
+      const W = `${free('people', [['buys', 'person_id'], ['site_days', 'person_id']])} AND user_id IS NULL`; ex(`DELETE FROM cash WHERE person_id IN(SELECT id FROM ${W})`); ex(`DELETE FROM ${W}`);
+      for (const t of DEMO_TABLES) ex(`UPDATE ${t} SET sample=0`);
+      for (const [t, k] of [['projections', 'FP'], ['invoices', 'INV'], ['purchase_orders', 'PO']]) if (!one(`SELECT 1 x FROM ${t}`)) ex('DELETE FROM settings WHERE key=?', `seq_${k}`);
+      ex("DELETE FROM settings WHERE key='sample'"); }); },
   };
 }

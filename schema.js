@@ -51,9 +51,10 @@ export function prepareDb(db) {
   CREATE TABLE IF NOT EXISTS devices(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), at INTEGER NOT NULL);
   `);
   // Columns added after the first version.
+  const DEMO = ['sample', 'INTEGER NOT NULL DEFAULT 0'];
   const COLUMNS = { projections: [['markup', 'REAL NOT NULL DEFAULT 0'], ['round_to', 'REAL NOT NULL DEFAULT 0'], ['round_mode', "TEXT NOT NULL DEFAULT 'nearest'"], ['work', 'TEXT'], ['stages', 'TEXT'], ['followup', 'TEXT'], ['decided_by', 'TEXT'], ['decided_how', 'TEXT'], ['planned', 'INTEGER NOT NULL DEFAULT 0'], ['extra', 'INTEGER NOT NULL DEFAULT 0']],
-    projection_lines: ['near', 'bought', 'bought_cost', 'spare'].map(c => [c, 'REAL NOT NULL DEFAULT 0']), products: [['source', "TEXT NOT NULL DEFAULT 'order'"]], buys: [['person_id', 'INTEGER REFERENCES people(id)']], site_days: [['person_id', 'INTEGER REFERENCES people(id)'], ['wages_cash', 'INTEGER NOT NULL DEFAULT 0']], photos: [['buy_id', 'INTEGER REFERENCES buys(id)']],
-    projects: [['handover', 'TEXT'], ['warranty_until', 'TEXT'], ['manager_id', 'INTEGER REFERENCES users(id)']], people: [['user_id', 'INTEGER REFERENCES users(id)']], purchase_orders: [['transport', 'REAL NOT NULL DEFAULT 0']], invoices: [['contract_id', 'INTEGER REFERENCES contracts(id)']] };
+    projection_lines: ['near', 'bought', 'bought_cost', 'spare'].map(c => [c, 'REAL NOT NULL DEFAULT 0']), products: [['source', "TEXT NOT NULL DEFAULT 'order'"], ['section', "TEXT NOT NULL DEFAULT ''"], DEMO], clients: [DEMO], suppliers: [DEMO], buys: [['person_id', 'INTEGER REFERENCES people(id)']], site_days: [['person_id', 'INTEGER REFERENCES people(id)'], ['wages_cash', 'INTEGER NOT NULL DEFAULT 0']], photos: [['buy_id', 'INTEGER REFERENCES buys(id)']],
+    projects: [['handover', 'TEXT'], ['warranty_until', 'TEXT'], ['manager_id', 'INTEGER REFERENCES users(id)'], DEMO], people: [['user_id', 'INTEGER REFERENCES users(id)'], DEMO], purchase_orders: [['transport', 'REAL NOT NULL DEFAULT 0'], DEMO], invoices: [['contract_id', 'INTEGER REFERENCES contracts(id)']] };
   for (const [table, cols] of Object.entries(COLUMNS)) { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, t] of cols) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${t}`); }
   return db;
 }
