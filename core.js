@@ -392,17 +392,19 @@ export function createCore(db) {
     }],
     product_describe: [OWNER, b => { ex('UPDATE products SET description=? WHERE id=?', describe(b.description), get('products', b.id, 'product').id); }],
     products_import: [OWNER, (b, u) => {
-      let added = 0, updated = 0;
+      let added = 0, updated = 0, skipped = 0;
       for (const [i, r] of list(b.rows, 'The file has no products.').entries()) {
         try {
           const cat = String(r.category || '').toLowerCase();
           const row = { ...r, category: cat.startsWith('irr') ? 'irrigation' : cat.startsWith('plu') ? 'plumbing' : cat.startsWith('ele') ? 'electrical' : '' };
           const old = (r.code && one('SELECT * FROM products WHERE code=? COLLATE NOCASE', String(r.code))) || one('SELECT * FROM products WHERE name=? COLLATE NOCASE', String(r.name || ''));
-          if (old) { const given = Object.fromEntries(Object.entries(row).filter(([, v]) => v !== '' && v != null)); A.product_save[1]({ ...old, category: old.section || old.category, ...given, id: old.id, supplier_id: old.supplier_id }, u); updated++; }
+          if (old) { const given = Object.fromEntries(Object.entries(row).filter(([, v]) => v !== '' && v != null)); A.product_save[1]({ ...old, category: old.section || old.category, ...given, ...(b.update && r.code && { code: old.code }), id: old.id, supplier_id: old.supplier_id }, u); updated++; }
+          else if (b.update) skipped++;
           else { A.product_save[1]({ ...row, id: null, supplier_id: null }, u); added++; }
         } catch (e) { if (e instanceof Oops) fail(`Row ${i + 2}: ${e.message} Nothing was imported.`); throw e; }
       }
-      return { added, updated };
+      if (b.update && !updated) fail('None of these products are in your inventory. Nothing was imported.');
+      return b.update ? { added, updated, skipped } : { added, updated };
     }],
     stock_adjust: [OWNER, (b, u) => {
       const p = get('products', b.id, 'product'), qty = num(b.qty, 'count');

@@ -298,3 +298,10 @@ test('a description follows the product in a draft, can differ per projection, a
   assert.throws(() => x.go('product_describe', { id: a, description: 'a'.repeat(601) }), /600/); assert.throws(() => x.go('product_describe', { id: a, description: 'x' }, 'sales'));
   x.go('products_import', { rows: [{ name: 'Pipe', category: 'plumbing', description: 'From the list' }] }); assert.equal(x.st().products.find(y => y.id === b).description, 'From the list');
 });
+test('a list with only code and description changes nothing else and adds no products', () => {
+  const x = make(), a = x.p('Head', 'irrigation', 20, 30, 10, { code: 'IRR-01', description: 'Old words' }), get = () => x.st().products.find(p => p.id === a), { description, ...before } = get();
+  assert.deepEqual(x.go('products_import', { update: true, rows: [{ code: 'irr-01', description: 'New words' }, { code: 'GONE-1', description: 'Nothing' }] }), { added: 0, updated: 1, skipped: 1 });
+  const { description: now, ...after } = get(); assert.equal(now, 'New words'); assert.deepEqual(after, before); assert.equal(x.st().products.length, 1);
+  x.go('products_import', { update: true, rows: [{ code: 'IRR-01', description: '' }] }); assert.equal(get().description, 'New words');
+  assert.throws(() => x.go('products_import', { update: true, rows: [{ code: 'GONE-1', description: 'x' }] }), /None of these/);
+});
