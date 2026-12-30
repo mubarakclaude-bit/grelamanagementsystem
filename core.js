@@ -1,6 +1,6 @@
 // All business rules. Every change goes through run(), inside one database transaction.
 import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
-import { ROUND_STEPS, ROUND_MODES, totals, round, averageCost, LABOUR_METHODS, CONSULT_METHODS, DEFAULT_WORK, DEFAULT_STAGES, STAGE_WHEN, shareTransport, addDays, addMonths, FREE_CARE, YEAR_CARE, careDates, DEFAULT_CARE, DEFAULT_LIST, need, extraLeft, EXTRA_WHY } from './public/calc.js';
+import { ENTRY_TYPES, ROUND_STEPS, ROUND_MODES, totals, round, averageCost, LABOUR_METHODS, CONSULT_METHODS, DEFAULT_WORK, DEFAULT_STAGES, STAGE_WHEN, shareTransport, addDays, addMonths, FREE_CARE, YEAR_CARE, careDates, DEFAULT_CARE, DEFAULT_LIST, need, extraLeft, EXTRA_WHY } from './public/calc.js';
 
 export class Oops extends Error { constructor(m, status = 400) { super(m); this.status = status; } }
 const fail = (m, s) => { throw new Oops(m, s); };
@@ -343,6 +343,14 @@ export function createCore(db) {
       return { id: Number(ex('INSERT INTO cash(date,amount,note,person_id,user,at) VALUES(?,?,?,?,?,?)', ...v, person, u.name, now()).lastInsertRowid), person_id: person };
     }],
     cash_delete: [OWNER, b => { ex('DELETE FROM cash WHERE id=?', get('cash', b.id, 'entry').id); }],
+    // Income and expenses that belong to no project, like rent and office salaries.
+    entry_save: [OWNER, (b, u) => {
+      const old = b.id ? get('entries', b.id, 'entry') : null, kind = old ? old.kind : b.kind === 'in' ? 'in' : 'out', day = date(b.date || localDate(), 'date'), amount = round(num(b.amount, 'amount', { above: true }), dec()); if (!ENTRY_TYPES[kind].includes(b.type)) fail('Choose what it is for.');
+      if (day > localDate(1)) fail('The date cannot be in the future.'); if (amount <= 0) fail('Enter an amount.'); const v = [b.type, day, amount, text(b.note, 'note', { need: false })];
+      if (old) { ex('UPDATE entries SET type=?,date=?,amount=?,note=? WHERE id=?', ...v, old.id); return { id: old.id }; }
+      return { id: Number(ex('INSERT INTO entries(type,date,amount,note,kind,user,at) VALUES(?,?,?,?,?,?,?)', ...v, kind, u.name, now()).lastInsertRowid) };
+    }],
+    entry_delete: [OWNER, b => { ex('DELETE FROM entries WHERE id=?', get('entries', b.id, 'entry').id); }],
     person_save: [OWNER, b => { const p = get('people', b.id, 'person'), name = text(b.name, 'the name', { max: 80 }), same = one('SELECT id FROM people WHERE name=? COLLATE NOCASE', name); if (same && same.id !== p.id) fail(`${name} is already on the list.`); ex('UPDATE people SET name=?,phone=? WHERE id=?', name, text(b.phone, 'phone', { need: false, max: 40 }), p.id); }],
     person_delete: [OWNER, b => { const p = get('people', b.id, 'person'); if (['cash', 'buys', 'site_days'].some(t => one(`SELECT id FROM ${t} WHERE person_id=?`, p.id))) fail(`${p.name} has cash records, so this name cannot be deleted.`); ex('DELETE FROM people WHERE id=?', p.id); }],
     buy_delete: [SITE, b => {
@@ -502,6 +510,8 @@ export function createCore(db) {
       const available = round(p.on_hand - reserved, 4);
       return { ...p, reserved, on_order, drafted, available, order: Math.max(0, round(p.min_stock - available - on_order - drafted, 4)) }; });
   }
+  // What arrived from suppliers, for each order and day, with its transport.
+  const arrivals = () => { const m = new Map(); for (const x of q("SELECT o.id,o.number,o.supplier_id,m.at,m.qty*m.unit_cost c FROM movements m JOIN purchase_orders o ON o.number=m.ref WHERE m.type='received' ORDER BY m.id DESC")) { const day = new Date(x.at).toLocaleDateString('en-CA', { timeZone: zone }), k = x.id + day, a = m.get(k) || { id: x.id, number: x.number, supplier_id: x.supplier_id, date: day, amount: 0 }; a.amount += x.c; m.set(k, a); } return [...m.values()].map(a => ({ ...a, amount: round(a.amount, dec()) })); };
   const suggestions = () => stock().filter(p => !p.archived && p.order > 0);
 
   // Each role receives only its own records, so nothing hidden ever reaches the phone.
@@ -518,6 +528,7 @@ export function createCore(db) {
     return { user: { id: user.id, name: user.name, role: user.role, main: user.username === ADMIN, person: me || null }, company: money ? company() : { name: company().name, currency: company().currency, decimals: company().decimals }, rules: money ? { ...setting('rules', {}), work: startWork(), stages: startStages(), list: startList() } : {}, sample: admin && setting('sample', false), firstPin: admin && setting('first_pin', false),
       products, lines, projections, projects, clients: q('SELECT * FROM clients ORDER BY name COLLATE NOCASE').filter(c => !mine || clients.has(c.id)),
       suppliers: only(q('SELECT * FROM suppliers ORDER BY name COLLATE NOCASE')), orders: only(q('SELECT * FROM purchase_orders ORDER BY id DESC')), po_lines: only(q('SELECT * FROM po_lines ORDER BY id')), movements: only(q('SELECT * FROM movements ORDER BY id DESC LIMIT 1000')),
+      entries: only(q('SELECT * FROM entries ORDER BY date DESC, id DESC')), received: admin ? arrivals() : [],
       invoices: only(q('SELECT * FROM invoices ORDER BY id DESC')), payments: only(q('SELECT * FROM payments ORDER BY id DESC')), contracts: only(q('SELECT * FROM contracts ORDER BY start DESC, id DESC')),
       site_days: sales ? [] : q(`SELECT * FROM site_days ${dates}`).filter(d => !mine || mine.has(d.project_id) || (me && d.person_id === me)), photos: work(q('SELECT id,project_id,at,buy_id FROM photos ORDER BY id DESC')), bookings: work(q('SELECT * FROM bookings ORDER BY start, id')), visits: work(q('SELECT * FROM visits ORDER BY due, id')),
       people: admin ? q('SELECT id FROM people ORDER BY name COLLATE NOCASE').map(x => purse(x.id)) : me ? [purse(me)] : [], cash: sales ? [] : q(`SELECT * FROM cash ${dates}`).filter(c => admin || c.person_id === me),

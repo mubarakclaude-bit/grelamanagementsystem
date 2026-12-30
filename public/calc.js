@@ -118,3 +118,21 @@ export function realProfit({ projections, lines, days, care = 0, extras = [], tr
   const labour = round(days.reduce((s, x) => s + x.workers * x.rate, 0), d), extra = round(days.reduce((s, x) => s + x.extra, 0) + trips, d), income = round(value + care, d), profit = round(income - materials - unbilled - labour - extra, d);
   return { value, care, income, materials, unbilled, labour, extra, profit, pct: income ? Math.round(profit / income * 100) : 0 };
 }
+
+// Money that came in and went out. Each amount is counted once: cash given to site people is not an expense, what they spend is.
+export const ENTRY_TYPES = { out: ['Office salaries', 'Rent', 'Fuel and vehicle', 'Phone and internet', 'Tools and repairs', 'Office and printing', 'Tax and fees', 'Other expense'], in: ['Material sold', 'Service or repair', 'Other income'] };
+export const FLOW = { projects: 'Project payments', care: 'Maintenance payments', orders: 'Goods from suppliers', near: 'Bought near the site', wages: 'Wages on site', site: 'Other site costs' };
+export function moneyItems(s) {
+  const by = k => { const m = new Map(s[k].map(x => [x.id, x])); return id => m.get(id); }, inv = by('invoices'), pn = by('projections'), con = by('contracts'), prj = by('projects'), sup = by('suppliers'), sum = new Map();
+  for (const [L, k, f] of [[s.buy_lines, 'buy_id', l => l.qty * l.price], [s.extras, 'buy_id', x => n(x.cost)]]) for (const x of L) if (x[k]) sum.set(x[k], (sum.get(x[k]) || 0) + f(x));
+  return [
+    ...s.payments.map(p => { const i = inv(p.invoice_id), c = i.contract_id && con(i.contract_id); return { kind: 'in', g: i.contract_id ? 'care' : 'projects', date: p.date, amount: p.amount, t: prj(c ? c.project_id : pn(i.projection_id)?.project_id)?.name || i.number, s: [i.number, p.method].filter(Boolean).join(', '), act: 'open', id: `invoice/${i.id}` }; }),
+    ...s.received.map(x => ({ kind: 'out', g: 'orders', date: x.date, amount: x.amount, t: sup(x.supplier_id)?.name || 'Supplier', s: x.number, act: 'open', id: `order/${x.id}` })),
+    ...s.buys.map(y => ({ kind: 'out', g: 'near', date: y.date, amount: (sum.get(y.id) || 0) + y.transport, t: y.shop, s: prj(y.project_id)?.name, act: 'buyOpen', id: y.id })),
+    ...s.site_days.flatMap(d => [{ kind: 'out', g: 'wages', date: d.date, amount: d.workers * d.rate, t: prj(d.project_id)?.name, s: `${d.workers} worker${d.workers === 1 ? '' : 's'}`, act: 'site', id: d.id }, { kind: 'out', g: 'site', date: d.date, amount: d.extra, t: prj(d.project_id)?.name, s: d.extra_note, act: 'site', id: d.id }]),
+    ...s.entries.map(e => ({ kind: e.kind, g: e.type, date: e.date, amount: e.amount, t: e.note || e.type, s: '', act: 'entry', id: e.id })),
+  ].filter(x => x.amount > 0).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+}
+export const flowSum = (items, kind, d = 2) => round(items.reduce((t, x) => t + (x.kind === kind ? x.amount : 0), 0), d);
+// The year used for accounts: April to March in India, otherwise January to December.
+export const yearStart = (day, currency) => { const [y, m] = day.split('-').map(Number); return currency === 'INR' ? `${m < 4 ? y - 1 : y}-04-01` : `${y}-01-01`; };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os'; import http from 'node:http'; import path from 'node:path';
 import { openDb } from '../db.js'; import { createCore, setZone } from '../core.js'; import { createApi } from '../api.js'; import { createApp } from '../server.js'; import { loadSample } from '../sample.js';
-import { DEFAULT_WORK, workTotals, stagePlan, shareTransport, addMonths, careDates, FREE_CARE, YEAR_CARE, realProfit, need, totals, roundOff, ruleAmount, averageCost } from '../public/calc.js';
+import { moneyItems, flowSum, yearStart, DEFAULT_WORK, workTotals, stagePlan, shareTransport, addMonths, careDates, FREE_CARE, YEAR_CARE, realProfit, need, totals, roundOff, ruleAmount, averageCost } from '../public/calc.js';
 
 const off = { on: false, method: 'manual' };
 function make(tax = 5) {
@@ -331,4 +331,18 @@ test('a supplier can be added, changed, removed and brought back', () => {
   x.go('supplier_remove', { id: a }); assert.equal(st().archived, 1); assert.equal(x.st().orders[0].supplier_id, a); assert.throws(() => x.go('supplier_save', { name: 'Pipe shop' }), /Bring it back/);
   const d = x.go('po_save', { supplier_id: a, lines: [{ product_id: p, qty: 1, price: 10 }] }).id; assert.throws(() => x.go('po_order', { id: d }), /removed/);
   x.go('supplier_back', { id: a }); assert.equal(st().archived, 0); x.go('po_order', { id: d });
+});
+
+test('income and expense: every amount once, only for the admin', () => {
+  const x = make(0), a = x.p('Pipe', 'plumbing', 10, 100, 0), id = approved(x, [{ product_id: a, qty: 10 }], { tax_rate: 0 }), pid = x.st().projections[0].project_id, s = x.go('supplier_save', { name: 'S' }).id;
+  const inv = x.go('invoice_create', { projection_id: id, label: 'Advance', amount: 400 }).id; x.go('payment_add', { invoice_id: inv, amount: 300, date: '2026-05-02' });
+  const po = x.go('po_save', { supplier_id: s, lines: [{ product_id: a, qty: 5, price: 10 }] }).id; x.go('po_order', { id: po }); x.go('po_receive', { id: po, transport: 7, lines: x.st().po_lines.map(l => ({ id: l.id, qty: 5, price: 12 })) });
+  x.go('buy_save', { project_id: pid, shop: 'Near', date: '2026-05-03', transport: 5, lines: [{ id: x.st().lines[0].id, qty: 2, price: 15 }] }); x.go('site_save', { project_id: pid, date: '2026-05-04', workers: 2, rate: 50, extra: 20 });
+  x.go('cash_save', { person: 'new', person_name: 'Ravi', amount: 999, date: '2026-05-04' });
+  const e = x.go('entry_save', { kind: 'out', type: 'Rent', amount: 80, date: '2026-05-05' }).id; x.go('entry_save', { kind: 'in', type: 'Material sold', amount: 40, date: '2026-05-05' });
+  let L = moneyItems(x.st()); const g = Object.fromEntries(L.map(i => [i.g, i.amount])); assert.deepEqual(g, { projects: 300, orders: 67, near: 35, wages: 100, site: 20, Rent: 80, 'Material sold': 40 }); assert.deepEqual([flowSum(L, 'in'), flowSum(L, 'out')], [340, 302]);
+  x.go('entry_save', { id: e, type: 'Rent', amount: 90, date: '2026-05-05' }); assert.equal(flowSum(moneyItems(x.st()), 'out'), 312); x.go('entry_delete', { id: e }); assert.equal(flowSum(moneyItems(x.st()), 'out'), 222);
+  assert.throws(() => x.go('entry_save', { kind: 'out', type: 'Bribe', amount: 1 }), /what it is for/); assert.throws(() => x.go('entry_save', { kind: 'out', type: 'Rent', amount: 1, date: '2099-01-01' }), /future/); assert.throws(() => x.go('entry_save', { kind: 'out', type: 'Rent', amount: 1 }, 'sales'), /role/);
+  for (const r of ['sales', 'manager']) assert.deepEqual([x.st(r).entries.length, x.st(r).received.length], [0, 0]);
+  assert.deepEqual([yearStart('2026-03-31', 'INR'), yearStart('2026-04-01', 'INR'), yearStart('2026-03-31', 'USD')], ['2025-04-01', '2026-04-01', '2026-01-01']);
 });
