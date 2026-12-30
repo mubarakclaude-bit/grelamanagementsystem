@@ -417,8 +417,16 @@ export function createCore(db) {
       if (b.kind === 'damaged') { if (!qty) fail('Enter how many were damaged.'); move(p.id, 'damaged', -qty, p.purchase_price, u, null, text(b.note, 'note', { need: false })); }
       else { const d = round(qty - p.on_hand, 4); if (!d) fail('That is already the stock count.'); move(p.id, 'counted', d, p.purchase_price, u, null, text(b.note, 'note', { need: false })); }
     }],
+    // A removed supplier is only hidden, so old orders and prices keep the name and it can come back.
+    supplier_remove: [OWNER, b => {
+      const s = get('suppliers', b.id, 'supplier'), o = one("SELECT number FROM purchase_orders WHERE supplier_id=? AND status IN('ordered','partial')", s.id);
+      if (o) fail(`${o.number} from ${s.name} is still on the way. Receive or cancel it first.`); ex('UPDATE suppliers SET archived=1 WHERE id=?', s.id);
+    }],
+    supplier_back: [OWNER, b => { ex('UPDATE suppliers SET archived=0 WHERE id=?', get('suppliers', b.id, 'supplier').id); }],
     supplier_save: [OWNER, b => {
       const v = [text(b.name, 'the supplier name'), text(b.phone, 'phone', { need: false }), text(b.email, 'email', { need: false }), text(b.note, 'note', { need: false })];
+      const same = one('SELECT * FROM suppliers WHERE name=? COLLATE NOCASE AND id<>?', v[0], Number(b.id) || 0);
+      if (same && !(b.id && get('suppliers', b.id, 'supplier').name === v[0])) fail(same.archived ? `${same.name} was removed before. Bring it back from the Removed list.` : `${same.name} is already in your suppliers.`);
       if (b.id) { get('suppliers', b.id, 'supplier'); ex('UPDATE suppliers SET name=?,phone=?,email=?,note=? WHERE id=?', ...v, Number(b.id)); return { id: Number(b.id) }; }
       return { id: Number(ex('INSERT INTO suppliers(name,phone,email,note) VALUES(?,?,?,?)', ...v).lastInsertRowid) };
     }],
@@ -433,12 +441,12 @@ export function createCore(db) {
     }],
     po_suggest: [OWNER, () => {
       const groups = new Map();
-      for (const p of suggestions()) { const k = p.supplier_id || 0; groups.set(k, [...(groups.get(k) || []), { product_id: p.id, qty: p.order, price: p.purchase_price }]); }
+      for (const p of suggestions()) { const k = p.supplier_id && !get('suppliers', p.supplier_id, 'supplier').archived ? p.supplier_id : 0; groups.set(k, [...(groups.get(k) || []), { product_id: p.id, qty: p.order, price: p.purchase_price }]); }
       if (!groups.size) fail('Nothing needs ordering right now.');
       return { ids: [...groups].map(([supplier_id, lines]) => A.po_save[1]({ supplier_id: supplier_id || null, lines }).id) };
     }],
     po_order: [OWNER, b => { const o = get('purchase_orders', b.id, 'purchase order'); if (o.status !== 'draft') fail('This order was already placed.', 409);
-      if (!o.supplier_id) fail('Choose a supplier first.'); ex("UPDATE purchase_orders SET status='ordered' WHERE id=?", o.id); }],
+      if (!o.supplier_id) fail('Choose a supplier first.'); if (get('suppliers', o.supplier_id, 'supplier').archived) fail('This supplier was removed. Choose another one, or bring it back.'); ex("UPDATE purchase_orders SET status='ordered' WHERE id=?", o.id); }],
     po_receive: [OWNER, (b, u) => {
       const o = get('purchase_orders', b.id, 'purchase order'); if (!['ordered', 'partial'].includes(o.status)) fail('Place the order before receiving goods.', 409);
       const transport = num(b.transport, 'transport');

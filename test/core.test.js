@@ -322,3 +322,13 @@ test('maintenance on a projection is kept when issued and revised, and never cha
   save(); assert.equal(get(id).care, null); const total = get(id).totals.total; save({ care: { free: true, amc: true, amount: '12000' } }); assert.equal(get(id).totals.total, total); save(); assert.equal(get(id).care.amount, 12000);
   x.go('projection_send', { id }); assert.deepEqual(get(id).care, { free: true, amc: true, amount: 12000 }); assert.deepEqual(get(x.go('projection_revise', { id }).id).care, { free: true, amc: true, amount: 12000 });
 });
+
+test('a supplier can be added, changed, removed and brought back', () => {
+  const x = make(), a = x.go('supplier_save', { name: 'Pipe shop', phone: '1' }).id, st = () => x.st().suppliers.find(s => s.id === a);
+  x.go('supplier_save', { id: a, name: 'Pipe shop', phone: '2' }); assert.equal(st().phone, '2'); assert.throws(() => x.go('supplier_save', { name: 'pipe SHOP' }), /already/);
+  const p = x.p('Pipe', 'plumbing', 10, 20, 0, { supplier_id: a, min_stock: 5 }), po = x.go('po_save', { supplier_id: a, lines: [{ product_id: p, qty: 5, price: 10 }] }).id; x.go('po_order', { id: po });
+  assert.throws(() => x.go('supplier_remove', { id: a }), /on the way/); x.go('po_receive', { id: po, lines: x.st().po_lines.filter(l => l.po_id === po).map(l => ({ id: l.id, qty: 5 })) });
+  x.go('supplier_remove', { id: a }); assert.equal(st().archived, 1); assert.equal(x.st().orders[0].supplier_id, a); assert.throws(() => x.go('supplier_save', { name: 'Pipe shop' }), /Bring it back/);
+  const d = x.go('po_save', { supplier_id: a, lines: [{ product_id: p, qty: 1, price: 10 }] }).id; assert.throws(() => x.go('po_order', { id: d }), /removed/);
+  x.go('supplier_back', { id: a }); assert.equal(st().archived, 0); x.go('po_order', { id: d });
+});
