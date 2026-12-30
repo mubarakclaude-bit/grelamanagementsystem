@@ -31,3 +31,11 @@ export function csvParse(t) { const rows = []; let row = [], cell = '', q = fals
 
 // Grela's logo, traced from the brand artwork. Takes the text colour.
 export const logo = w => raw(`<svg class="logo" role="img" aria-label="Grela" viewBox="580 465 840 195" width="${w}" height="${Math.round(w * 195 / 840)}" fill="none" stroke="currentColor" stroke-width="31.5"><path d="M764.500 482H643A46.500 46.500 0 0 0 596.500 528.500V596A46.500 46.500 0 0 0 643 642.500H717A32 32 0 0 0 749 610.500V562.500H638M895 482H854A46.500 46.500 0 0 0 807.500 528.500V658.500M1092 642.500H970A46.500 46.500 0 0 1 923.500 596V528.500A46.500 46.500 0 0 1 970 482H1044A32 32 0 0 1 1076 514V562.500H965M1134.500 466V596A46.500 46.500 0 0 0 1181 642.500H1222M1235 482H1357A46.500 46.500 0 0 1 1403.500 528.500V596A46.500 46.500 0 0 1 1357 642.500H1283A32 32 0 0 1 1251 610.500V562.500H1362"/></svg>`);
+
+// Kinds of product, so that a long section can be scanned. The first match counts.
+const KIND = {
+  irrigation: [['Sprinklers and nozzles', /sprinkler|rotor|nozzle|maxi|spray|bubbler/i], ['Drip lines and emitters', /emitter|turbo|lateral|takeoff|drip|^(16|20) mm/i], ['Valves and covers', /valve/i], ['Controllers', /controller|zone/i], ['Header, filters and joints', /./]],
+  plumbing: [['Valves', /valve/i], ['Pipes', /pipe/i], ['Elbows and bends', /elbow|bend/i], ['Tees', /\btee\b/i], ['Reducers and bushes', /reducer|bush/i], ['Adaptors, unions and caps', /./]],
+  electrical: [['Pumps and motor', /pump|motor|float|rope|hose|clamp/i], ['Wiring and panel', /./]],
+};
+export const KINDS = Object.fromEntries(Object.entries(KIND).map(([k, L]) => [k, L.map(x => x[0])])), kindOf = (p, k) => KIND[k].find(x => x[1].test(p.name))[0];
