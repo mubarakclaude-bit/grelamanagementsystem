@@ -93,8 +93,15 @@ export function shareTransport(lines, transport) {
 }
 export const addDays = (s, k) => { const t = new Date(s + 'T12:00Z'); t.setUTCDate(t.getUTCDate() + k); return t.toISOString().slice(0, 10); };
 export const addMonths = (s, k) => { const [y, m, dd] = s.split('-').map(Number), last = new Date(Date.UTC(y, m + k, 0)).getUTCDate(); return new Date(Date.UTC(y, m - 1 + k, Math.min(dd, last))).toISOString().slice(0, 10); };
-// Visits spread evenly between two dates.
-export const spread = (from, to, count) => { const len = Math.round((Date.parse(to) - Date.parse(from)) / 864e5); return Array.from({ length: count }, (_, i) => addDays(from, Math.round(len * (i + .5) / count))); };
+// Maintenance visits: free ones count from commissioning, yearly ones (AMC) from the start of the contract.
+export const FREE_CARE = [{ weeks: 2 }, { months: 2 }, { months: 4 }, { months: 6 }], YEAR_CARE = [0, 2, 4, 6, 8, 10].map(months => ({ months }));
+export const careDates = (from, plan) => plan.map(x => x.weeks ? addDays(from, x.weeks * 7) : addMonths(from, x.months));
+export const careWhen = x => x.weeks ? `${x.weeks} weeks` : `${x.months} months`;
+// What a projection says about maintenance. The yearly amount is an offer, and is not part of the total.
+export const DEFAULT_CARE = { free: true, amc: true, amount: 0 };
+// Materials that most projects need, by product code, with the usual count. No count: it changes with every site.
+export const DEFAULT_LIST = [['IRR-01', 1], ['IRR-03', 1], ['IRR-04', 1], ['IRR-05', 1], ['IRR-06', 1], ['IRR-07'], ['IRR-10', 1], ['IRR-14'], ['PLU-02'], ['PLU-03'], ['PLU-04'], ['PLU-07'], ['PLU-08'], ['PLU-14'], ['PLU-15'], ['PLU-39'], ['PLU-22', 1], ['PLU-66', 1],
+  ['ELE-04', 1], ['ELE-09', 1], ['ELE-10', 1], ['ELE-13', 1], ['ELE-14', 1], ['ELE-12'], ['ELE-16']];
 // What a project line still needs, and where it comes from. `near` on a line is the count planned to be bought near the site.
 export function need(l) {
   const left = Math.max(0, round(l.qty - n(l.issued) - n(l.bought) - n(l.spare), 4)), near = Math.max(0, Math.min(round(n(l.near) - n(l.bought), 4), left));

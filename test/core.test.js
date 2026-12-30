@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os'; import http from 'node:http'; import path from 'node:path';
 import { openDb } from '../db.js'; import { createCore, setZone } from '../core.js'; import { createApi } from '../api.js'; import { createApp } from '../server.js'; import { loadSample } from '../sample.js';
-import { DEFAULT_WORK, workTotals, stagePlan, shareTransport, addMonths, spread, realProfit, need, totals, roundOff, ruleAmount, averageCost } from '../public/calc.js';
+import { DEFAULT_WORK, workTotals, stagePlan, shareTransport, addMonths, careDates, FREE_CARE, YEAR_CARE, realProfit, need, totals, roundOff, ruleAmount, averageCost } from '../public/calc.js';
 
 const off = { on: false, method: 'manual' };
 function make(tax = 5) {
@@ -177,12 +177,12 @@ test('site work, photos and team bookings', () => {
   assert.throws(() => x.go('photo_add', { project_id: p1, data: Buffer.alloc(200).toString('base64') }), /could not be read/); const ph = x.go('photo_add', { project_id: p1, data: Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(200)]).toString('base64') }).id; assert.equal(x.c.photo(ph, x.u).length, 202); assert.equal(x.st().photos[0].data, undefined); x.go('photo_delete', { id: ph }); assert.equal(x.st().photos.length, 0);
 });
 test('handover, warranty visits, maintenance contract and its invoice', () => {
-  assert.equal(addMonths('2024-01-31', 1), '2024-02-29'); assert.equal(addMonths('2026-12-31', 2), '2027-02-28'); assert.equal(spread('2026-01-01', '2026-12-31', 4).length, 4);
-  const x = make(5), a = x.p('Head', 'irrigation', 20, 30, 10), id = approved(x, [{ product_id: a, qty: 2 }]), pid = x.st().projections[0].project_id; x.go('handover', { project_id: pid, date: '2026-01-10', warranty: 12, visits: 2 }); x.go('handover', { project_id: pid, date: '2026-01-10', warranty: 12, visits: 3 });
-  let s = x.st(); assert.deepEqual([s.projects[0].handover, s.projects[0].warranty_until, s.visits.length], ['2026-01-10', '2027-01-09', 3]); x.go('visit_done', { id: s.visits[0].id, note: 'Cleaned filter' });
-  const c = x.go('contract_save', { project_id: pid, start: '2027-01-10', amount: 1000, visits: 4 }).id; assert.throws(() => x.go('contract_save', { project_id: pid, start: '2027-06-01', amount: 1 }), /already has/); assert.throws(() => x.go('handover_undo', { id: pid }), /contract/); assert.throws(() => x.go('projection_cancel', { id }), /handed over/);
-  const inv = x.go('contract_invoice', { id: c }).id; assert.throws(() => x.go('contract_invoice', { id: c }), /already invoiced/); s = x.st(); assert.deepEqual([s.invoices[0].total, s.invoices[0].tax, s.contracts[0].end, s.visits.length], [1050, 50, '2028-01-09', 7]);
-  x.go('invoice_create', { projection_id: id, label: 'All', amount: 63 }); x.go('payment_add', { invoice_id: inv, amount: 1050 }); x.go('contract_stop', { id: c }); assert.equal(x.st().visits.length, 3); assert.equal(x.st('sales').contracts.length, 0);
+  assert.equal(addMonths('2024-01-31', 1), '2024-02-29'); assert.equal(addMonths('2026-12-31', 2), '2027-02-28'); assert.deepEqual(careDates('2026-08-31', FREE_CARE), ['2026-09-14', '2026-10-31', '2026-12-31', '2027-02-28']); assert.deepEqual(careDates('2027-01-10', YEAR_CARE), ['2027-01-10', '2027-03-10', '2027-05-10', '2027-07-10', '2027-09-10', '2027-11-10']);
+  const x = make(5), a = x.p('Head', 'irrigation', 20, 30, 10), id = approved(x, [{ product_id: a, qty: 2 }]), pid = x.st().projections[0].project_id; x.go('handover', { project_id: pid, date: '2026-01-10', warranty: 12, free: false }); assert.equal(x.st().visits.length, 0); x.go('handover', { project_id: pid, date: '2026-01-10', warranty: 12, free: true });
+  let s = x.st(); assert.deepEqual([s.projects[0].handover, s.projects[0].warranty_until, s.visits.map(v => [v.step, v.due])], ['2026-01-10', '2027-01-09', [[1, '2026-01-24'], [2, '2026-03-10'], [3, '2026-05-10'], [4, '2026-07-10']]]); x.go('visit_done', { id: s.visits[0].id, note: 'Cleaned filter' });
+  const c = x.go('contract_save', { project_id: pid, start: '2027-01-10', amount: 1000 }).id; assert.throws(() => x.go('contract_save', { project_id: pid, start: '2027-06-01', amount: 1 }), /already has/); assert.throws(() => x.go('handover_undo', { id: pid }), /contract/); assert.throws(() => x.go('projection_cancel', { id }), /handed over/);
+  const inv = x.go('contract_invoice', { id: c }).id; assert.throws(() => x.go('contract_invoice', { id: c }), /already invoiced/); s = x.st(); assert.deepEqual([s.invoices[0].total, s.invoices[0].tax, s.contracts[0].end, s.visits.length], [1050, 50, '2028-01-09', 10]);
+  x.go('invoice_create', { projection_id: id, label: 'All', amount: 63 }); x.go('payment_add', { invoice_id: inv, amount: 1050 }); x.go('contract_stop', { id: c }); assert.equal(x.st().visits.length, 4); assert.equal(x.st('sales').contracts.length, 0);
 });
 test('real profit counts materials, wages, site costs and maintenance', () => {
   const p = realProfit({ projections: [{ totals: { total: 1050, tax: 50 } }], lines: [{ qty: 10, issued: 4, issued_cost: 100, cost: 20 }], days: [{ workers: 2, rate: 100, extra: 30 }], care: 200 }); assert.deepEqual([p.value, p.income, p.materials, p.labour, p.extra, p.profit, p.pct], [1000, 1200, 220, 200, 30, 750, 63]);
@@ -304,4 +304,21 @@ test('a list with only code and description changes nothing else and adds no pro
   const { description: now, ...after } = get(); assert.equal(now, 'New words'); assert.deepEqual(after, before); assert.equal(x.st().products.length, 1);
   x.go('products_import', { update: true, rows: [{ code: 'IRR-01', description: '' }] }); assert.equal(get().description, 'New words');
   assert.throws(() => x.go('products_import', { update: true, rows: [{ code: 'GONE-1', description: 'x' }] }), /None of these/);
+});
+test('changing the commissioning date moves only planned free visits', () => {
+  const x = make(), a = x.p('Head', 'irrigation', 20, 30, 10); approved(x, [{ product_id: a, qty: 2 }]); const pid = x.st().projects[0].id, go = date => x.go('handover', { project_id: pid, date, warranty: 0, free: true }), V = () => x.st().visits.map(v => [v.step, v.due]);
+  go('2026-01-10'); x.go('visit_save', { project_id: pid, due: '2026-04-01', note: 'By hand' }); const [one, two] = x.st().visits; x.go('visit_done', { id: one.id, date: '2026-01-25' }); x.go('visit_save', { id: two.id, due: '2026-03-15' });
+  go('2026-01-10'); assert.deepEqual(V(), [[1, '2026-01-24'], [2, '2026-03-15'], [null, '2026-04-01'], [3, '2026-05-10'], [4, '2026-07-10']]);
+  go('2026-02-10'); assert.deepEqual(V(), [[1, '2026-01-24'], [null, '2026-04-01'], [2, '2026-04-10'], [3, '2026-06-10'], [4, '2026-08-10']]);
+});
+test('the default list starts with the built-in one, and Grela can change it', () => {
+  const x = make(), a = x.p('Header', 'irrigation', 20, 30, 10, { code: 'IRR-01' }), b = x.p('Pipe', 'plumbing', 5, 8, 10, { code: 'PLU-02' }), c = x.p('Other', 'plumbing', 5, 8, 10), L = r => x.st(r).rules.list;
+  assert.deepEqual(L(), [{ id: a, qty: 1 }, { id: b, qty: null }]); assert.deepEqual(L('sales'), L()); assert.equal(L('manager'), undefined);
+  x.go('list_save', { lines: [{ id: c, qty: '2.5' }, { id: a, qty: '' }] }); assert.deepEqual(L(), [{ id: c, qty: 2.5 }, { id: a, qty: null }]);
+  assert.throws(() => x.go('list_save', { lines: [{ id: c }, { id: c }] }), /twice/); assert.throws(() => x.go('list_save', { lines: [] }, 'sales'), /role/); x.go('list_save', { lines: [] }); assert.deepEqual(L(), []);
+});
+test('maintenance on a projection is kept when issued and revised, and never changes the total', () => {
+  const x = make(), a = x.p('Head', 'irrigation', 20, 30, 10), { projection_id: id } = x.go('project_create', { name: 'P', client: { name: 'C' } }), get = i => x.st().projections.find(p => p.id === i), save = more => x.go('projection_save', { id, labour: off, consultation: off, handling: 0, discount: 0, tax_rate: 0, lines: [{ product_id: a, qty: 1 }], ...more });
+  save(); assert.equal(get(id).care, null); const total = get(id).totals.total; save({ care: { free: true, amc: true, amount: '12000' } }); assert.equal(get(id).totals.total, total); save(); assert.equal(get(id).care.amount, 12000);
+  x.go('projection_send', { id }); assert.deepEqual(get(id).care, { free: true, amc: true, amount: 12000 }); assert.deepEqual(get(x.go('projection_revise', { id }).id).care, { free: true, amc: true, amount: 12000 });
 });

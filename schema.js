@@ -52,7 +52,9 @@ export function prepareDb(db) {
   `);
   // Columns added after the first version.
   const DEMO = ['sample', 'INTEGER NOT NULL DEFAULT 0'];
-  const COLUMNS = { projections: [['markup', 'REAL NOT NULL DEFAULT 0'], ['round_to', 'REAL NOT NULL DEFAULT 0'], ['round_mode', "TEXT NOT NULL DEFAULT 'nearest'"], ['work', 'TEXT'], ['stages', 'TEXT'], ['followup', 'TEXT'], ['decided_by', 'TEXT'], ['decided_how', 'TEXT'], ['planned', 'INTEGER NOT NULL DEFAULT 0'], ['extra', 'INTEGER NOT NULL DEFAULT 0']],
+  const COLUMNS = { projections: [['markup', 'REAL NOT NULL DEFAULT 0'], ['round_to', 'REAL NOT NULL DEFAULT 0'], ['round_mode', "TEXT NOT NULL DEFAULT 'nearest'"], ['work', 'TEXT'], ['stages', 'TEXT'], ['followup', 'TEXT'], ['decided_by', 'TEXT'], ['decided_how', 'TEXT'], ['planned', 'INTEGER NOT NULL DEFAULT 0'], ['extra', 'INTEGER NOT NULL DEFAULT 0'], ['care', 'TEXT']],
+    // Which visit of the maintenance schedule it is. 0: planned before there was a schedule. Empty: added by hand.
+    visits: [['step', 'INTEGER', 'UPDATE visits SET step=0']],
     projection_lines: [...['near', 'bought', 'bought_cost', 'spare'].map(c => [c, 'REAL NOT NULL DEFAULT 0']),
       // Empty means: use the description of the product. Projections that were already issued stay as the client saw them.
       ['description', 'TEXT', "UPDATE projection_lines SET description='' WHERE projection_id IN(SELECT id FROM projections WHERE status<>'draft')"]], products: [['source', "TEXT NOT NULL DEFAULT 'order'"], ['section', "TEXT NOT NULL DEFAULT ''"], ['description', "TEXT NOT NULL DEFAULT ''"], DEMO], clients: [DEMO], suppliers: [DEMO], buys: [['person_id', 'INTEGER REFERENCES people(id)']], site_days: [['person_id', 'INTEGER REFERENCES people(id)'], ['wages_cash', 'INTEGER NOT NULL DEFAULT 0']], photos: [['buy_id', 'INTEGER REFERENCES buys(id)']],

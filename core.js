@@ -1,6 +1,6 @@
 // All business rules. Every change goes through run(), inside one database transaction.
 import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
-import { ROUND_STEPS, ROUND_MODES, totals, round, averageCost, LABOUR_METHODS, CONSULT_METHODS, DEFAULT_WORK, DEFAULT_STAGES, STAGE_WHEN, shareTransport, addDays, addMonths, spread, need, extraLeft, EXTRA_WHY } from './public/calc.js';
+import { ROUND_STEPS, ROUND_MODES, totals, round, averageCost, LABOUR_METHODS, CONSULT_METHODS, DEFAULT_WORK, DEFAULT_STAGES, STAGE_WHEN, shareTransport, addDays, addMonths, FREE_CARE, YEAR_CARE, careDates, DEFAULT_CARE, DEFAULT_LIST, need, extraLeft, EXTRA_WHY } from './public/calc.js';
 
 export class Oops extends Error { constructor(m, status = 400) { super(m); this.status = status; } }
 const fail = (m, s) => { throw new Oops(m, s); };
@@ -44,7 +44,7 @@ export function createCore(db) {
   const company = () => setting('company', {});
   const dec = () => company().decimals ?? 2;
   const next = p => { const k = 'seq_' + p, v = setting(k, 0) + 1; setSetting(k, v); return `${p}-${String(v).padStart(4, '0')}`; };
-  const parse = p => ({ ...p, labour: JSON.parse(p.labour), consultation: JSON.parse(p.consultation), work: p.work ? JSON.parse(p.work) : null, stages: p.stages ? JSON.parse(p.stages) : null, totals: JSON.parse(p.totals) });
+  const parse = p => ({ ...p, labour: JSON.parse(p.labour), consultation: JSON.parse(p.consultation), work: p.work ? JSON.parse(p.work) : null, stages: p.stages ? JSON.parse(p.stages) : null, care: p.care ? JSON.parse(p.care) : null, totals: JSON.parse(p.totals) });
   const linesOf = id => q('SELECT * FROM projection_lines WHERE projection_id=? ORDER BY id', id);
   const billed = id => round(one("SELECT COALESCE(SUM(total),0) t FROM invoices WHERE projection_id=? AND contract_id IS NULL AND status='issued'", id).t, dec());
 
@@ -77,6 +77,9 @@ export function createCore(db) {
   const approved = id => one("SELECT * FROM projections WHERE project_id=? AND status='approved' ORDER BY id LIMIT 1", id);
   const running = id => { const p = get('projects', id, 'project'); if (!approved(p.id)) fail('The client has to approve a projection first.', 409); return p; };
   const startWork = () => setting('work', DEFAULT_WORK);
+  const cleanCare = c => ({ free: !!c.free, amc: !!c.amc, amount: num(c.amount, 'yearly maintenance price') });
+  // The default material list. Until Grela saves its own, it is the built-in one.
+  const startList = () => { const own = setting('list', null), L = own || DEFAULT_LIST.map(([code, qty]) => ({ id: one('SELECT id FROM products WHERE code=? COLLATE NOCASE', code)?.id, qty: qty || null })), ok = new Set(q('SELECT id FROM products WHERE archived=0').map(p => p.id)); return L.filter(x => ok.has(x.id)); };
   const describe = v => text(v, 'description', { max: 600, need: false }) || '';
   function writeProjection(id, b) {
     const pr = get('projections', id, 'projection');
@@ -91,7 +94,7 @@ export function createCore(db) {
       return { product_id: p.id, name: p.name, details: p.details, unit: p.unit, category: p.category, description: own == null ? null : describe(own),
         qty: num(l.qty, `count of ${p.name}`, { above: true }), sell: p.selling_price, cost: p.purchase_price };
     });
-    const work = b.work ? cleanWork(b.work, b.work.on) : null, stages = b.stages ? cleanStages(b.stages) : pr.stages && JSON.parse(pr.stages);
+    const work = b.work ? cleanWork(b.work, b.work.on) : null, stages = b.stages ? cleanStages(b.stages) : pr.stages && JSON.parse(pr.stages), care = b.care ? JSON.stringify(cleanCare(b.care)) : pr.care;
     const head = { work, labour, consultation, handling: num(b.handling, 'handling'), discount: num(b.discount, 'discount'), tax_rate: num(b.tax_rate, 'tax rate', { max: 100 }),
       markup: num(b.markup, 'markup', { max: 1000 }), round_to: num(b.round_to, 'round off'), round_mode: b.round_mode || 'nearest' };
     if (!ROUND_STEPS.includes(head.round_to) || !Object.hasOwn(ROUND_MODES, head.round_mode)) fail('Choose a round off from the list.');
@@ -99,9 +102,9 @@ export function createCore(db) {
     ex('DELETE FROM projection_lines WHERE projection_id=?', pr.id);
     for (const l of lines) ex('INSERT INTO projection_lines(projection_id,product_id,name,details,unit,category,qty,sell,cost,description) VALUES(?,?,?,?,?,?,?,?,?,?)',
       pr.id, l.product_id, l.name, l.details, l.unit, l.category, l.qty, l.sell, l.cost, l.description);
-    ex('UPDATE projections SET labour=?,consultation=?,handling=?,discount=?,tax_rate=?,markup=?,round_to=?,round_mode=?,notes=?,valid_until=?,totals=?,work=?,stages=? WHERE id=?',
+    ex('UPDATE projections SET labour=?,consultation=?,handling=?,discount=?,tax_rate=?,markup=?,round_to=?,round_mode=?,notes=?,valid_until=?,totals=?,work=?,stages=?,care=? WHERE id=?',
       JSON.stringify(labour), JSON.stringify(consultation), head.handling, head.discount, head.tax_rate, head.markup, head.round_to, head.round_mode, text(b.notes, 'notes', { max: 3000, need: false }),
-      date(b.valid_until, 'expiry date', false), JSON.stringify(t), work && JSON.stringify(work), stages && JSON.stringify(stages), pr.id);
+      date(b.valid_until, 'expiry date', false), JSON.stringify(t), work && JSON.stringify(work), stages && JSON.stringify(stages), care, pr.id);
     return { id: pr.id, totals: t };
   }
   const newProjection = (project_id, number) => {
@@ -203,7 +206,7 @@ export function createCore(db) {
     projection_send: [SALES, b => {
       const p = parse(get('projections', b.id, 'projection'));
       if (p.status !== 'draft') fail('This projection was already issued.', 409);
-      writeProjection(p.id, { ...p, stages: p.stages || startStages(), lines: linesOf(p.id) });
+      writeProjection(p.id, { ...p, stages: p.stages || startStages(), care: p.extra ? null : p.care || DEFAULT_CARE, lines: linesOf(p.id) });
       if (parse(get('projections', p.id, 'projection')).totals.total <= 0) fail('Add items or a service charge first.');
       ex('UPDATE projection_lines SET description=(SELECT description FROM products WHERE id=product_id) WHERE projection_id=? AND description IS NULL', p.id);
       ex("UPDATE projections SET status='sent',sent_at=?,followup=? WHERE id=?", now(), localDate(3), p.id);
@@ -249,10 +252,13 @@ export function createCore(db) {
     booking_delete: [SITE, b => { ex('DELETE FROM bookings WHERE id=?', get('bookings', b.id, 'booking').id); }],
     // After the work is finished.
     handover: [SITE, b => {
-      const pr = running(b.project_id), day = date(b.date || localDate(), 'handover date'), months = num(b.warranty, 'warranty months', { max: 240 }), count = num(b.visits, 'service visits', { max: 60 }); if (count % 1 || months % 1) fail('Use whole numbers for months and visits.');
-      if (count && !months) fail('Enter the warranty months, so the visits can be planned in that time.');
+      const pr = running(b.project_id), day = date(b.date || localDate(), 'handover date'), months = num(b.warranty, 'warranty months', { max: 240 }), free = b.free === undefined ? Number(b.visits) > 0 : !!b.free; if (months % 1) fail('Use a whole number of months.');
       const until = months ? addDays(addMonths(day, months), -1) : null; ex('UPDATE projects SET handover=?,warranty_until=? WHERE id=?', day, until, pr.id);
-      ex('DELETE FROM visits WHERE project_id=? AND contract_id IS NULL AND done IS NULL', pr.id); for (const d of until ? spread(day, until, count) : []) ex('INSERT INTO visits(project_id,due) VALUES(?,?)', pr.id, d);
+      // Visits that were moved by hand keep their dates, unless the commissioning date changes. Finished ones always stay.
+      if (free && pr.handover === day && one('SELECT 1 x FROM visits WHERE project_id=? AND contract_id IS NULL AND step>0', pr.id)) return;
+      ex('DELETE FROM visits WHERE project_id=? AND contract_id IS NULL AND done IS NULL AND step IS NOT NULL', pr.id); if (!free) return;
+      const been = new Set(q('SELECT step FROM visits WHERE project_id=? AND contract_id IS NULL AND step>0', pr.id).map(v => v.step));
+      careDates(day, FREE_CARE).forEach((d, i) => { if (!been.has(i + 1)) ex('INSERT INTO visits(project_id,due,step) VALUES(?,?,?)', pr.id, d, i + 1); });
     }],
     handover_undo: [OWNER, b => { const pr = get('projects', b.id, 'project'); if (!pr.handover) fail('This project was not handed over.'); if (one("SELECT COUNT(*) c FROM contracts WHERE project_id=? AND status='active'", pr.id).c) fail('Stop its maintenance contract first.');
       ex('DELETE FROM visits WHERE project_id=? AND contract_id IS NULL AND done IS NULL', pr.id); ex('UPDATE projects SET handover=NULL,warranty_until=NULL WHERE id=?', pr.id); }],
@@ -261,15 +267,15 @@ export function createCore(db) {
     visit_done: [SITE, b => { const x = get('visits', b.id, 'visit'); ex('UPDATE visits SET done=?,note=? WHERE id=?', date(b.date || localDate(), 'visit date'), text(b.note, 'note', { max: 1000, need: false }), x.id); }],
     visit_delete: [SITE, b => { ex('DELETE FROM visits WHERE id=?', get('visits', b.id, 'visit').id); }],
     contract_save: [OWNER, b => {
-      const pr = running(b.project_id), start = date(b.start, 'start date'), end = addDays(addMonths(start, 12), -1), amount = round(num(b.amount, 'yearly amount', { above: true }), dec()), count = num(b.visits, 'visits a year', { max: 60 }); if (count % 1) fail('Use a whole number of visits.');
+      const pr = running(b.project_id), start = date(b.start, 'start date'), end = addDays(addMonths(start, 12), -1), amount = round(num(b.amount, 'yearly amount', { above: true }), dec());
       if (one("SELECT 1 x FROM contracts WHERE project_id=? AND status='active' AND start<=? AND end>=?", pr.id, end, start)) fail('This project already has a maintenance contract in that time.');
       const id = Number(ex('INSERT INTO contracts(project_id,start,end,amount,tax_rate,created) VALUES(?,?,?,?,?,?)', pr.id, start, end, amount, company().tax_rate || 0, now()).lastInsertRowid);
-      for (const d of spread(start, end, count)) ex('INSERT INTO visits(project_id,contract_id,due) VALUES(?,?,?)', pr.id, id, d); return { id };
+      careDates(start, YEAR_CARE).forEach((d, i) => ex('INSERT INTO visits(project_id,contract_id,due,step) VALUES(?,?,?,?)', pr.id, id, d, i + 1)); return { id };
     }],
     contract_invoice: [OWNER, b => {
       const c = get('contracts', b.id, 'contract'); if (c.status !== 'active') fail('This contract was stopped.'); if (one("SELECT 1 x FROM invoices WHERE contract_id=? AND status='issued'", c.id)) fail('This contract is already invoiced.', 409);
       const p = approved(c.project_id), tax = round(c.amount * c.tax_rate / 100, dec()), issued = localDate();
-      return { id: Number(ex('INSERT INTO invoices(number,projection_id,contract_id,label,total,tax,billed_before,issued,due) VALUES(?,?,?,?,?,?,0,?,?)', next('INV'), p.id, c.id, 'Yearly maintenance', round(c.amount + tax, dec()), tax, issued, localDate(company().due_days ?? 14)).lastInsertRowid) };
+      return { id: Number(ex('INSERT INTO invoices(number,projection_id,contract_id,label,total,tax,billed_before,issued,due) VALUES(?,?,?,?,?,?,0,?,?)', next('INV'), p.id, c.id, 'Yearly maintenance (AMC)', round(c.amount + tax, dec()), tax, issued, localDate(company().due_days ?? 14)).lastInsertRowid) };
     }],
     contract_stop: [OWNER, b => { const c = get('contracts', b.id, 'contract'); if (c.status !== 'active') fail('This contract was already stopped.', 409); ex("UPDATE contracts SET status='stopped' WHERE id=?", c.id); ex('DELETE FROM visits WHERE contract_id=? AND done IS NULL', c.id); }],
     projection_cancel: [OWNER, b => {
@@ -475,6 +481,8 @@ export function createCore(db) {
     stages_save: [OWNER, b => { const s = cleanStages(b.stages);
       // Older projections without their own stages keep the ones in use until now. They stay off the document the client already has.
       ex("UPDATE projections SET stages=? WHERE stages IS NULL AND status<>'draft'", JSON.stringify(startStages().map(x => ({ ...x, quiet: true })))); setSetting('stages', s); }],
+    // An empty list is fine: then projections start without one.
+    list_save: [OWNER, b => { const L = (Array.isArray(b.lines) ? b.lines : fail('Check the default list.')).slice(0, 500).map(l => { const p = get('products', l.id, 'product'); return { id: p.id, qty: num(l.qty, `count of ${p.name}`) || null }; }); if (new Set(L.map(l => l.id)).size < L.length) fail('A product is on the list twice.'); setSetting('list', L); }],
     user_save: [OWNER, b => ({ id: saveUser(b) })],
   };
 
@@ -499,7 +507,7 @@ export function createCore(db) {
     const lines = q('SELECT * FROM projection_lines ORDER BY id').filter(l => ids.has(l.projection_id)).map(l => { if (!admin) { delete l.cost; delete l.issued_cost; delete l.bought_cost; } if (!money) delete l.sell; return l; });
     const projections = raw.map(parse).map(p => { if (!admin) { delete p.totals.cost; delete p.totals.margin; } return money ? p : { id: p.id, project_id: p.project_id, number: p.number, status: p.status, created: p.created, extra: p.extra, planned: p.planned }; });
     const buys = sales ? [] : q('SELECT * FROM buys ORDER BY date DESC, id DESC').filter(y => !mine || mine.has(y.project_id) || (me && y.person_id === me)), bought = new Set(buys.map(y => y.id)), dates = 'ORDER BY date DESC, id DESC';
-    return { user: { id: user.id, name: user.name, role: user.role, main: user.username === ADMIN, person: me || null }, company: money ? company() : { name: company().name, currency: company().currency, decimals: company().decimals }, rules: money ? { ...setting('rules', {}), work: startWork(), stages: startStages() } : {}, sample: admin && setting('sample', false), firstPin: admin && setting('first_pin', false),
+    return { user: { id: user.id, name: user.name, role: user.role, main: user.username === ADMIN, person: me || null }, company: money ? company() : { name: company().name, currency: company().currency, decimals: company().decimals }, rules: money ? { ...setting('rules', {}), work: startWork(), stages: startStages(), list: startList() } : {}, sample: admin && setting('sample', false), firstPin: admin && setting('first_pin', false),
       products, lines, projections, projects, clients: q('SELECT * FROM clients ORDER BY name COLLATE NOCASE').filter(c => !mine || clients.has(c.id)),
       suppliers: only(q('SELECT * FROM suppliers ORDER BY name COLLATE NOCASE')), orders: only(q('SELECT * FROM purchase_orders ORDER BY id DESC')), po_lines: only(q('SELECT * FROM po_lines ORDER BY id')), movements: only(q('SELECT * FROM movements ORDER BY id DESC LIMIT 1000')),
       invoices: only(q('SELECT * FROM invoices ORDER BY id DESC')), payments: only(q('SELECT * FROM payments ORDER BY id DESC')), contracts: only(q('SELECT * FROM contracts ORDER BY start DESC, id DESC')),
