@@ -166,3 +166,10 @@ html{overscroll-behavior:none}
 .mb{display:block;height:8px;border-radius:4px;background:var(--fill);overflow:hidden}.mb>i{display:block;height:100%;border-radius:0 4px 4px 0}
 .mcard{padding:16px;display:grid;gap:2px}.mbig{font-size:34px;line-height:1.2;letter-spacing:-.6px}.mt{display:grid;grid-template-columns:1fr auto;gap:7px 12px;align-items:center;margin-top:14px}.mt .mb{grid-column:1/-1}.mt b{font-size:17px}
 .mkey{display:flex;gap:18px;padding:12px 16px 4px;color:var(--sec)}.mrow{min-height:58px}.mrow .mm{width:76px;flex:none;white-space:nowrap;font-size:15px}.seg.fit button{flex:1 1 auto;padding:0 6px;white-space:nowrap}.mrow .grow{display:grid;gap:2px}.mrow .mb{background:none}.mrow .v{display:grid;min-width:82px;text-align:right;line-height:1.35}.mrow[aria-current]{background:var(--sel)}
+
+/* Smart search. The search field of a projection stays in view while its list moves. */
+.find.stick{position:sticky;top:56px;z-index:4;background:var(--bg);box-shadow:0 -10px 0 var(--bg),0 4px 0 var(--bg)}.lfi[hidden]{display:none!important}
+.fr.sk{flex-wrap:wrap;row-gap:0}.sk>input{width:auto!important;color:var(--ink);padding-right:20px!important;text-overflow:ellipsis;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%238a8f88' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='4.500'/%3E%3Cpath d='M9.500 9.500 13 13'/%3E%3C/svg%3E") no-repeat right center!important}
+.skl{flex:0 0 100%;margin:2px 0 6px;border-radius:14px;background:var(--fill);overflow:hidden}.sko{display:flex;align-items:center;gap:12px;width:100%;min-height:42px;padding:6px 14px;text-align:left}.sko+.sko{border-top:.5px solid var(--sep)}.sko .grow{overflow-wrap:anywhere}.sko:hover,.sko[aria-selected=true]{background:var(--fill2)}.skl p{padding:8px 14px 10px}
+@media screen and (max-width:820px){.find.stick{top:calc(58px + env(safe-area-inset-top))}.build.finding #cat{min-height:100dvh}.sko{min-height:48px}.kb:has([data-in=bq]:focus) .foot,.kb:has([data-in=bq]:focus) .shell:after{display:none}}
+.find.stick input:focus-visible{outline-offset:-3px}

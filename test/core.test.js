@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os'; import http from 'node:http'; import path from 'node:path';
 import { openDb } from '../db.js'; import { createCore, setZone } from '../core.js'; import { createApi } from '../api.js'; import { createApp } from '../server.js'; import { loadSample } from '../sample.js';
+import { find, rate } from '../public/search.js';
 import { moneyItems, flowSum, yearStart, DEFAULT_WORK, workTotals, stagePlan, shareTransport, addMonths, careDates, FREE_CARE, YEAR_CARE, realProfit, need, totals, roundOff, ruleAmount, averageCost } from '../public/calc.js';
 
 const off = { on: false, method: 'manual' };
@@ -345,4 +346,13 @@ test('income and expense: every amount once, only for the admin', () => {
   assert.throws(() => x.go('entry_save', { kind: 'out', type: 'Bribe', amount: 1 }), /what it is for/); assert.throws(() => x.go('entry_save', { kind: 'out', type: 'Rent', amount: 1, date: '2099-01-01' }), /future/); assert.throws(() => x.go('entry_save', { kind: 'out', type: 'Rent', amount: 1 }, 'sales'), /role/);
   for (const r of ['sales', 'manager']) assert.deepEqual([x.st(r).entries.length, x.st(r).received.length], [0, 0]);
   assert.deepEqual([yearStart('2026-03-31', 'INR'), yearStart('2026-04-01', 'INR'), yearStart('2026-03-31', 'USD')], ['2025-04-01', '2026-04-01', '2026-01-01']);
+});
+
+test('smart search: sizes, other names, any order and typing mistakes', () => {
+  const P = ['Ball valve 1 1/2" (P)', 'PVC ball valve 1" (P)', 'PVC elbow 32 mm PN10', '16 mm elbow', '16 mm tee', '2.5 mm dual core wire', 'HVF 1" Solenoid Valve', 'Pump 1.0 HP, SH099', 'PVC tee 40 x 32 mm PN10', 'R-VAN 14 Nozzle', '20 mm endcap'].map((name, i) => ({ name, code: `PLU-${i + 10}` })), q = t => find(P, t, p => p).map(p => p.name);
+  for (const t of ['1.5 inch ball', 'ball 1 1/2', '1 1/2" valve']) assert.deepEqual(q(t), ['Ball valve 1 1/2" (P)'], t);
+  assert.equal(q('32 elbow')[0], 'PVC elbow 32 mm PN10'); assert.deepEqual(q('16mm tee'), ['16 mm tee']); assert.deepEqual(q('selenoid'), ['HVF 1" Solenoid Valve']); assert.deepEqual(q('cable'), ['2.5 mm dual core wire']);
+  assert.deepEqual(q('pump 1 hp'), ['Pump 1.0 HP, SH099']); assert.deepEqual(q('40x32'), ['PVC tee 40 x 32 mm PN10']); assert.deepEqual(q('rvan'), ['R-VAN 14 Nozzle']); assert.deepEqual(q('end cap'), ['20 mm endcap']); assert.deepEqual(q('plu-13'), ['16 mm elbow']); assert.deepEqual(q('zzz'), []); assert.equal(q('').length, P.length);
+  assert.equal(rate('ravi', { name: 'Chitra Villas' }).level, 0); assert.equal(find([{ name: 'PVC tee 32 x 25 mm PN10' }, { name: 'PVC tee 32 mm PN10' }], 'tee 32', p => p)[0].name, 'PVC tee 32 mm PN10');
+  assert.equal(rate('ravi', { name: 'Mr. Ravi Kumar' }).level, 3); assert.equal(rate('15', { name: 'Pipe 16 mm' }).level, 0);
 });
